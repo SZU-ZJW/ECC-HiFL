@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+CODE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ECR_PYTHON="${ECR_PYTHON:-${HILORM_PYTHON:-python}}"
+export PYTHONPATH="$CODE_ROOT${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONDONTWRITEBYTECODE=1
+export PYTHONHASHSEED=0
+
+exec "$ECR_PYTHON" "$CODE_ROOT/codeocean/reproduce.py" \
+    --data "${ECC_DATA_ROOT:-$CODE_ROOT/../data/ecc_hifl_lite_file_n7}" \
+    --results "${ECC_RESULTS_ROOT:-$CODE_ROOT/../results}"

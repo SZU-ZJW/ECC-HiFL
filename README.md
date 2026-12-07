@@ -125,6 +125,12 @@ Enable `use_summary_server`, `use_verification_server`, or `use_llm_judge` as ne
 
 Alternatively, add `--eval --gold /path/to/external/gold.jsonl` to selection. Gold annotations are read only for evaluation and never passed to selectors. File gold records contain `instance_id` and `modified_files`; function/line annotations use the upstream `result.code_elements` format. The evaluator retains the upstream matching conventions and aggregates over overlapping prediction/gold IDs, reporting the evaluated count. This reduced repository does not reproduce the paper's complete experiment campaign.
 
+## Code Ocean paper-result reproduction
+
+The [Code Ocean driver](codeocean/README.md) reproduces Table III, SWE-bench Lite file localization at N=7, using the separate paper-data archive. It runs all 300 instances without APIs or a GPU and checks the published recalls: First 57.3%, offline ECC Rule 64.7%.
+
+Place this repository in `code/` and the separate `ecc_hifl_lite_file_n7` data directory in the sibling `data/` folder. Install `codeocean/requirements.lock.txt` with Python 3.11 during environment setup, then execute `./run`. Results are saved in the sibling `results/` directory. Data and generated results remain outside Git.
+
 ## Acknowledgements
 
 Candidate parsing and repository-structure helpers derive from [Agentless](https://github.com/OpenAutoCoder/Agentless) and the HiFL/HiLoRM pipeline. The implementation here focuses on the ECC selection module.
