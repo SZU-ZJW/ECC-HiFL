@@ -1,18 +1,3 @@
-"""Best-of-N candidate parsing.
-
-A :class:`Candidate` is one element of the BoN pool at a given level (file / function / line).
-We **re-derive** candidates from the pool's ``all_responses`` (file / function) or
-``found_edit_locs`` samples or ``edit_loc_traj`` raw responses (line) rather than the
-already-selected ``found_files``, so that selection is a genuine Best-of-N. All parsing reuses
-the shared-core utilities.
-
-Pool field layout (confirmed against the real Lite pools under ``data``):
-- file:      ``row["file_traj"]["all_responses"]``            -> list of ```` ``` ```` fenced file lists
-- function:  ``row["related_loc_traj"][0]["all_responses"]``  -> list of fenced file + ``function:/class:`` blocks
-- line:      ``row["found_edit_locs"]``                       -> list of dicts ``{file: ["line: a\\nline: b"]}``
-             or ``row["edit_loc_traj"]`` raw response fields  -> raw fenced line-location responses
-"""
-
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -32,15 +17,13 @@ _FILE_PLACEHOLDER_RE = re.compile(r"^file(\d+)\.py$")
 
 @dataclass
 class Candidate:
-    """One BoN candidate, normalized across levels."""
 
-    index: int                       # 1-based position in the pool ("candidate N")
-    level: str                       # file | function | line
-    raw_text: str                    # raw model response (or synthesized for line level)
-    files: List[str] = field(default_factory=list)            # files referenced (repo-corrected)
-    elements: Dict[str, List[str]] = field(default_factory=dict)  # {file: ["function: x", "line: 5", ...]}
+    index: int
+    level: str
+    raw_text: str
+    files: List[str] = field(default_factory=list)
+    elements: Dict[str, List[str]] = field(default_factory=dict)
 
-    # ---- result-format accessors (match the upstream loc_outputs.jsonl shape for eval) ----
     def result_fields(self) -> dict:
         if self.level == "file":
             return {"found_files": list(self.files)}
@@ -63,7 +46,6 @@ class Candidate:
         return not any(locs for locs in self.elements.values())
 
 
-# --------------------------------------------------------------------------- parsers
 
 def _first_block(raw: str) -> str:
     blocks = extract_code_blocks(raw)
@@ -83,14 +65,11 @@ def _structure_paths(structure: Optional[RepoStructure]) -> List[str]:
 def _correct(paths: List[str], structure: Optional[RepoStructure]) -> List[str]:
     if structure is None:
         return paths
-    # fast path: candidate lines are already exact repo paths (the common case) -> avoid the
-    # O(model_files x repo_files) correct_file_paths scan. Falls back to it for fuzzy matches.
     fps = structure.file_path_set
     if paths and all(p in fps for p in paths):
         corrected = paths
     else:
         corrected = correct_file_paths(paths, structure.files)
-    # correct_file_paths drops unknown files; preserve order, dedupe
     seen, out = set(), []
     for p in corrected:
         if p not in seen:
@@ -120,7 +99,6 @@ def _normalize_loc_line(line: str) -> Optional[str]:
 
 def _resolve_model_path(path: str, structure: Optional[RepoStructure],
                         default_files: Optional[List[str]] = None) -> str:
-    """Resolve model-emitted file names, including prompt placeholders such as full_path1/x.py."""
     clean = (path or "").strip().strip("`").lstrip("./")
     default_files = [p for p in (default_files or []) if p]
 
@@ -181,7 +159,6 @@ def parse_function_candidates(all_responses: List[str], structure: Optional[Repo
         text = _first_block(raw)
         fnames = _file_names_in(text)
         locs = extract_locs_for_files([text], fnames) if fnames else {}
-        # remap keys to repo-correct paths (basename eval is forgiving, but line spans need real paths)
         elements: Dict[str, List[str]] = {}
         for fname, vals in locs.items():
             key = fname
@@ -284,7 +261,6 @@ def _line_sample_has_locs(sample) -> bool:
 
 
 def extract_all_responses(row: dict, level: str) -> List:
-    """Pull the raw BoN candidate list out of a pool row for the given level."""
     if level == "file":
         return list((row.get("file_traj") or {}).get("all_responses", []) or [])
     if level == "function":
@@ -297,17 +273,12 @@ def extract_all_responses(row: dict, level: str) -> List:
         fel = row.get("found_edit_locs")
         raw = _line_raw_responses(row)
         if isinstance(fel, list):
-            # Fresh line-generation pools may keep a 30-sample parsed list where some entries are
-            # empty because the model used prompt placeholders like ``full_path1/foo.py``. In that
-            # case the raw responses are more faithful and can be reparsed with row-level context.
             if raw and any(not _line_sample_has_locs(sample) for sample in fel):
                 return raw
             return list(fel)
-        # Some upstream line-localization outputs store only the selected parsed dict in
-        # ``found_edit_locs`` but keep the full Best-of-N raw samples in ``edit_loc_traj``.
         if raw:
             return raw
-        if isinstance(fel, dict):  # single-sample pool without raw BoN responses
+        if isinstance(fel, dict):
             return [fel]
         return []
     raise ValueError(f"unknown level {level!r}")
@@ -315,7 +286,6 @@ def extract_all_responses(row: dict, level: str) -> List:
 
 def parse_candidates(row: dict, level: str, structure: Optional[RepoStructure],
                      sample: Optional[int] = None) -> List[Candidate]:
-    """Parse a pool row into a list of candidates, optionally truncated to the first ``sample`` (the N in Best-of-N)."""
     raw = extract_all_responses(row, level)
     if sample is not None and sample > 0:
         raw = raw[:sample]

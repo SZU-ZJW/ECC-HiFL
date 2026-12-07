@@ -1,14 +1,3 @@
-"""Graph evidence (offline): import dependency graph + containment + same-file neighbors.
-
-Built entirely from the repo-structure JSON (file text + parsed symbols) — no checkout needed.
-Implements the three lightweight relations  calls for first (file import graph,
-class/function containment, same-file neighbor) and exposes a normalized centrality score.
-
-The intuition: a file that the rest of the repo depends on (high import degree) is a more
-plausible edit site than an isolated one. The per-candidate ``score`` is the candidate's mean
-file degree, min-max normalized across the instance's candidate set (instance-relative ranking).
-"""
-
 from __future__ import annotations
 
 import re
@@ -22,7 +11,6 @@ _IMPORT_RE = re.compile(r"^\s*(?:from\s+([.\w]+)\s+import|import\s+([.\w]+(?:\s*
 
 
 def _module_index(structure: RepoStructure) -> Dict[str, str]:
-    """{dotted_module: file_path} for repo .py files (also registers src/-stripped modules)."""
     idx: Dict[str, str] = {}
     for path in structure.file_paths:
         if not path.endswith(".py"):
@@ -31,7 +19,6 @@ def _module_index(structure: RepoStructure) -> Dict[str, str]:
         if mod.endswith(".__init__"):
             mod = mod[: -len(".__init__")]
         idx.setdefault(mod, path)
-        # src/ or lib/ layout: also expose the module without the source root
         for root in ("src.", "lib."):
             if mod.startswith(root):
                 idx.setdefault(mod[len(root):], path)
@@ -39,7 +26,6 @@ def _module_index(structure: RepoStructure) -> Dict[str, str]:
 
 
 def _resolve(module: str, mod2file: Dict[str, str]) -> Optional[str]:
-    """Resolve an imported dotted module to a repo file by longest-prefix match."""
     parts = module.strip(".").split(".")
     for k in range(len(parts), 0, -1):
         cand = ".".join(parts[:k])
@@ -49,7 +35,6 @@ def _resolve(module: str, mod2file: Dict[str, str]) -> Optional[str]:
 
 
 def build_import_graph(structure: RepoStructure):
-    """networkx.DiGraph over repo files; edge A->B iff A imports a module resolving to file B."""
     import networkx as nx
 
     g = nx.DiGraph()
@@ -110,7 +95,6 @@ class GraphEvidenceBuilder(EvidenceBuilderBase):
                 "imported_by": sorted(set(imported_by))[:10],
                 "neighbor_symbols": sorted(set(neighbors))[:15],
             })
-        # min-max normalize degree across this instance's candidates -> score in [0,1]
         lo, hi = (min(raw_scores), max(raw_scores)) if raw_scores else (0.0, 0.0)
         span = (hi - lo) or 1.0
         for r, raw in zip(rich, raw_scores):

@@ -1,14 +1,3 @@
-"""CLI: score a localization jsonl against gold at a chosen level.
-
-Works on any jsonl whose rows carry ``instance_id`` + ``found_files`` / ``found_related_locs`` /
-``found_edit_locs`` — i.e. ECR-HiFL pipeline results, upstream HiLoRM ``loc_outputs.jsonl`` (its
-own pre-selected pick), or a baseline dump. Useful both to report ECR results and to cross-check
-parity with ``eval/step1-jisuan.py`` etc.
-
-  python -m ecr_hifl.eval.evaluate --level file --pred results/.../loc_outputs.jsonl \
-                                   --gold data/modified_files.jsonl
-"""
-
 from __future__ import annotations
 
 import argparse

@@ -1,12 +1,3 @@
-"""Verification evidence: lightweight plausibility check linking localization to repair.
-
- v1: ask an LLM whether a candidate location plausibly needs modification to fix
-the issue, returning a 0-1 plausibility score. This needs the generation server (``EP.generation``).
-Offline it returns a neutral score (0.5, ``plausible=None``) so it neither helps nor hurts the
-weighted selector — keeping the offline pipeline fully runnable. v2 (generate a patch + run
-tests) lives in :mod:`ecr_hifl.repair`.
-"""
-
 from __future__ import annotations
 
 import json
@@ -50,34 +41,28 @@ class VerificationEvidenceBuilder(EvidenceBuilderBase):
     def build_all(self, candidates: List[Candidate], ctx) -> List[dict]:
         if not candidates:
             return []
-        client = self._client() if self.use_server else None
+        client, model = self._client() if self.use_server else (None, None)
         if client is None:
             return [{"score": 0.5, "plausible": None, "available": False} for _ in candidates]
         out = []
         for c in candidates:
             loc = structural_summary(ctx.structure, list(dict.fromkeys(c.files))) if ctx.structure else c.raw_text
-            plausible, score = self._query(client, ctx.problem_statement, loc)
+            plausible, score = self._query(client, model, ctx.problem_statement, loc)
             out.append({"available": True, "plausible": plausible,
                         "score": round(score if score is not None else 0.5, 4)})
         return out
 
     def _client(self):
         try:
-            from ..coreutils import get_endpoints
-            import openai
-
-            ep = get_endpoints()
-            if ep is None or not getattr(ep, "generation_base_url", None):
-                return None
-            return openai.OpenAI(base_url=ep.generation_base_url, api_key=ep.generation_api_key,
-                                 timeout=20.0, max_retries=0)
+            from ..endpoints import model_client
+            return model_client(self.cfg, "generation")
         except Exception:
-            return None
+            return None, None
 
-    def _query(self, client, issue: str, candidate_loc: str):
+    def _query(self, client, model: str, issue: str, candidate_loc: str):
         try:
             resp = client.chat.completions.create(
-                model=getattr(self.cfg, "verification_model", "q7bc"),
+                model=model,
                 messages=[{"role": "user", "content": _PROMPT.format(issue=issue, candidate=candidate_loc)}],
                 max_tokens=200, temperature=0.0,
             )

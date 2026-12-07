@@ -1,13 +1,3 @@
-"""Localization metrics, ported faithfully from ``eval/step1-jisuan.py`` (file),
-``eval/step5-jisuan.py`` (function/element) and ``eval/step6-jisuan.py`` (line).
-
-Each metric function consumes ``preds`` = ``{instance_id: prediction_row}`` (rows in the
-upstream ``loc_outputs.jsonl`` shape — ``found_files`` / ``found_related_locs`` /
-``found_edit_locs``) and a gold map, and returns an aggregate dict plus per-instance details.
-By default we aggregate over ``set(gold) & set(preds)`` (the shared instance set every selector
-predicts on), reporting ``n``.
-"""
-
 from __future__ import annotations
 
 import re
@@ -18,20 +8,11 @@ from ..io_utils import load_jsonl
 
 
 def _normalize_path(path: str) -> str:
-    """Match files by basename (matches step5/step6 ``normalize_path``)."""
     return path.split("/")[-1]
 
 
-# ============================================================ file level (step1)
 
 def load_file_gold(path: str) -> Dict[str, List[str]]:
-    """Gold modified-files map, auto-detecting the format.
-
-    Accepts either ``modified_files.jsonl`` rows (``{instance_id, modified_files:[...]}``) or
-    element-level rows (``{instance_id, result:{code_elements:{file:[...]}}}``) — in the latter
-    case the gold file set is the set of ``code_elements`` keys. This lets Verified (which ships
-    only element-level gold) be evaluated at file level too.
-    """
     out = {}
     for row in load_jsonl(path):
         if "modified_files" in row:
@@ -82,10 +63,8 @@ def file_metrics(preds: Dict[str, dict], gold: Dict[str, List[str]]) -> dict:
     }
 
 
-# ======================================================= function level (step5)
 
 def load_element_gold(path: str) -> Dict[str, set]:
-    """element-level gold -> {instance_id: {"file:type: value", ...}} (step5 ``extract_code_elements``)."""
     out = {}
     for row in load_jsonl(path):
         elements = set()
@@ -101,7 +80,6 @@ def load_element_gold(path: str) -> Dict[str, set]:
 
 
 def _predicted_elements(pred_row: dict) -> set:
-    """found_related_locs -> {"file:function: x", ...} (step5 ``extract_predicted_elements``)."""
     elements = set()
     for file_path, items in (pred_row.get("found_related_locs") or {}).items():
         for item in items:
@@ -114,12 +92,11 @@ def _predicted_elements(pred_row: dict) -> set:
 
 
 def _is_class_method_match(gold_element: str, pred_element: str) -> bool:
-    """Class<->method relationship match (verbatim from step5 ``is_class_method_match``)."""
     gold_parts = gold_element.split(":", 1)
     pred_parts = pred_element.split(":", 1)
     if len(gold_parts) < 2 or len(pred_parts) < 2:
         return False
-    if gold_parts[0] != pred_parts[0]:  # file must match
+    if gold_parts[0] != pred_parts[0]:
         return False
     gold_content = gold_parts[1].strip()
     pred_content = pred_parts[1].strip()
@@ -146,11 +123,11 @@ def function_metrics(preds: Dict[str, dict], gold: Dict[str, set]) -> dict:
         pred_elems = _predicted_elements(preds[iid])
         matched_gold, matched_pred = set(), set()
         tp = 0
-        for ge in gold_elems:  # exact first
+        for ge in gold_elems:
             for pe in pred_elems:
                 if ge == pe and pe not in matched_pred:
                     tp += 1; matched_gold.add(ge); matched_pred.add(pe); break
-        for ge in gold_elems - matched_gold:  # then class<->method
+        for ge in gold_elems - matched_gold:
             for pe in pred_elems - matched_pred:
                 if _is_class_method_match(ge, pe):
                     tp += 1; matched_gold.add(ge); matched_pred.add(pe); break
@@ -176,13 +153,11 @@ def function_metrics(preds: Dict[str, dict], gold: Dict[str, set]) -> dict:
     }
 
 
-# =========================================================== line level (step6)
 
 ElementTuple = Tuple[str, str, Optional[int], Optional[int]]
 
 
 def load_line_gold(path: str) -> Dict[str, Dict[str, List[ElementTuple]]]:
-    """line-number gold -> {iid: {file: [(type,value,start,end)]}} (step6 ``load_standard_results``)."""
     out = {}
     for row in load_jsonl(path):
         ce = {}
@@ -198,7 +173,6 @@ def load_line_gold(path: str) -> Dict[str, Dict[str, List[ElementTuple]]]:
 
 
 def _predicted_line_elements(pred_row: dict) -> Dict[str, List[ElementTuple]]:
-    """found_edit_locs -> {file: [(type,value,start,end)]} (step6 ``load_predictions``)."""
     out: Dict[str, List[ElementTuple]] = defaultdict(list)
     for file_path, elements in (pred_row.get("found_edit_locs") or {}).items():
         if not elements or (len(elements) == 1 and elements[0] == ""):
@@ -238,7 +212,6 @@ def line_metrics(preds: Dict[str, dict], gold: Dict[str, Dict[str, List[ElementT
         std_elements = gold[iid]
         pred_elements = _predicted_line_elements(preds[iid])
         tp = fp = fn = 0
-        # recall side: every gold element
         for std_file, std_items in std_elements.items():
             nfile = _normalize_path(std_file)
             match_pred_file = next((pf for pf in pred_elements if _normalize_path(pf) == nfile), None)
@@ -250,7 +223,6 @@ def line_metrics(preds: Dict[str, dict], gold: Dict[str, Dict[str, List[ElementT
                         fn += 1
             else:
                 fn += len(std_items)
-        # precision side: every pred element
         for pred_file, pred_items in pred_elements.items():
             nfile = _normalize_path(pred_file)
             match_std_file = next((sf for sf in std_elements if _normalize_path(sf) == nfile), None)
@@ -280,7 +252,6 @@ def line_metrics(preds: Dict[str, dict], gold: Dict[str, Dict[str, List[ElementT
     }
 
 
-# ----------------------------------------------------------------- dispatch
 
 def load_gold(level: str, path: str):
     return {"file": load_file_gold, "function": load_element_gold, "line": load_line_gold}[level](path)
