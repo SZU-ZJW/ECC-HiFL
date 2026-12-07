@@ -1,9 +1,3 @@
-"""IO helpers: jsonl, repo-structure loading, and SWE-bench problem statements.
-
-Everything here works offline: repo structures are read from the local structure-cache
-directory (``project_file_loc``) and problem statements from the HF datasets cache.
-"""
-
 from __future__ import annotations
 
 import functools
@@ -14,7 +8,6 @@ from typing import Any, Dict, Iterable, Iterator, List, Optional
 from .coreutils import get_full_file_paths_and_classes_and_functions
 
 
-# --------------------------------------------------------------------------- jsonl
 
 def iter_jsonl(path: str) -> Iterator[dict]:
     with open(path, "r", encoding="utf-8") as f:
@@ -42,14 +35,8 @@ def save_jsonl(path: str, rows: Iterable[dict]) -> None:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
-# --------------------------------------------------------------- repo structures
 
 class RepoStructure:
-    """A parsed repo structure plus cached views built by the shared core util.
-
-    ``files`` is a list of ``(path, text_lines)`` tuples; ``classes`` / ``functions`` are
-    flat lists with ``file`` keys. We cache a few derived maps used by the evidence builders.
-    """
 
     def __init__(self, instance_id: str, repo: str, base_commit: str, structure: dict):
         self.instance_id = instance_id
@@ -57,7 +44,6 @@ class RepoStructure:
         self.base_commit = base_commit
         self.structure = structure
         files, classes, functions = get_full_file_paths_and_classes_and_functions(structure)
-        # files may contain plain-path entries (non-python); keep only (path, text) tuples
         self.files = files
         self.classes = classes
         self.functions = functions
@@ -83,7 +69,6 @@ class RepoStructure:
 
     @functools.cached_property
     def symbols_by_file(self) -> Dict[str, List[dict]]:
-        """{file: [{name, kind, start_line, end_line}]} for classes + top-level functions + methods."""
         out: Dict[str, List[dict]] = {}
         for c in self.classes:
             out.setdefault(c["file"], []).append(
@@ -104,8 +89,9 @@ class RepoStructure:
 
 
 @functools.lru_cache(maxsize=512)
-def load_structure(instance_id: str, project_file_loc: str) -> Optional[RepoStructure]:
-    """Load a repo structure from the offline cache ``<project_file_loc>/<instance_id>.json``."""
+def load_structure(instance_id: str, project_file_loc: Optional[str]) -> Optional[RepoStructure]:
+    if not project_file_loc:
+        return None
     path = os.path.join(project_file_loc, f"{instance_id}.json")
     if not os.path.isfile(path):
         return None
@@ -119,28 +105,8 @@ def load_structure(instance_id: str, project_file_loc: str) -> Optional[RepoStru
     )
 
 
-# ----------------------------------------------------------- problem statements
 
-@functools.lru_cache(maxsize=4)
-def load_problem_statements(dataset: str, split: str = "test") -> Dict[str, str]:
-    """{instance_id: problem_statement} from the (HF-cached) SWE-bench dataset, offline."""
-    from datasets import load_dataset
-
-    data = load_dataset(dataset, split=split)
-    return {row["instance_id"]: row["problem_statement"] for row in data}
-
-
-@functools.lru_cache(maxsize=4)
-def load_bench_meta(dataset: str, split: str = "test") -> Dict[str, dict]:
-    """{instance_id: {repo, base_commit, problem_statement}} for repair / git evidence."""
-    from datasets import load_dataset
-
-    data = load_dataset(dataset, split=split)
-    return {
-        row["instance_id"]: {
-            "repo": row.get("repo", ""),
-            "base_commit": row.get("base_commit", ""),
-            "problem_statement": row.get("problem_statement", ""),
-        }
-        for row in data
-    }
+def load_problem_statements(path: Optional[str]) -> Dict[str, str]:
+    if not path:
+        return {}
+    return {row["instance_id"]: row["problem_statement"] for row in iter_jsonl(path)}

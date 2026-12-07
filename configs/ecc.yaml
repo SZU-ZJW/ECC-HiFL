@@ -1,0 +1,38 @@
+level: file
+sample: null
+project_file_loc: null
+problem_statements: null
+pools:
+  file: null
+  function: null
+  line: null
+gold:
+  file: null
+  function: null
+  line: null
+evidence:
+  semantic: true
+  graph: true
+  summary: true
+  verification: false
+selector:
+  type: rule
+  weights:
+    consistency: 0.30
+    semantic: 0.20
+    graph: 0.15
+    summary: 0.15
+    verification: 0.10
+use_summary_server: false
+use_verification_server: false
+use_llm_judge: false
+endpoints:
+  generation:
+    base_url: null
+    model: null
+    api_key_env: OPENAI_API_KEY
+  judge:
+    base_url: null
+    model: null
+    api_key_env: OPENAI_API_KEY
+output_dir: results

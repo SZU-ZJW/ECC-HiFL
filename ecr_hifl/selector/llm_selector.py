@@ -1,12 +1,3 @@
-"""v2 LLM-as-judge selector.
-
-Compresses each candidate's evidence card into a compact block and asks an LLM to pick the most
-likely buggy location, returning JSON ``{"selected_index": int, "confidence": float, "reason": ...}``.
-Uses the judge endpoint (``EP.judge_*``) if configured, else the generation endpoint
-(``EP.generation_*``). When neither is reachable (offline), it transparently **falls back to the
-rule selector** so the pipeline still runs and the ``reason`` field is simply absent.
-"""
-
 from __future__ import annotations
 
 import json
@@ -33,15 +24,13 @@ Return ONLY JSON: {{"selected_index": <1-based index>, "confidence": <0-1>, "rea
 
 def _card_block(idx: int, candidate, card) -> str:
     ev = card.evidence if card else {}
-    sem = ev.get("graph", {})
     lines = [f"[candidate {idx}] files: {', '.join(candidate.files[:5]) or '(none)'}"]
     if candidate.elements:
         locs = [l for v in candidate.elements.values() for l in v][:6]
         lines.append("  locations: " + "; ".join(locs))
     if card:
         s = ev.get("semantic", {})
-        rm = card.rm_score if "rm_score" in s else s.get("vote_score", 0)
-        lines.append(f"  evidence: rm={rm:.2f} vote={s.get('vote_score',0):.2f} sim={s.get('tfidf_score',0):.2f} "
+        lines.append(f"  evidence: vote={s.get('vote_score',0):.2f} sim={s.get('tfidf_score',0):.2f} "
                      f"graph={ev.get('graph',{}).get('score',0):.2f} "
                      f"summary={ev.get('summary',{}).get('summary_match',0):.2f}")
         summ = ev.get("summary", {}).get("summary")
@@ -99,25 +88,10 @@ class LLMSelector(Selector):
                          meta={"llm": "ok", "raw": (text or "")[:200]})
 
     def _client_and_model(self):
-        # Only touch the network when explicitly enabled, so offline runs never hang on a
-        # configured-but-unreachable endpoint. Fast-fail timeouts as a second line of defense.
         if not self.cfg.use_llm_judge:
             return None, None
         try:
-            from ..coreutils import get_endpoints
-            import openai
-
-            ep = get_endpoints()
-            if ep is None:
-                return None, None
-            if getattr(ep, "judge_base_url", None):
-                client = openai.OpenAI(base_url=ep.judge_base_url, api_key=ep.judge_api_key,
-                                       timeout=20.0, max_retries=0)
-                return client, (self.cfg.judge_model or ep.judge_model)
-            if getattr(ep, "generation_base_url", None):
-                client = openai.OpenAI(base_url=ep.generation_base_url, api_key=ep.generation_api_key,
-                                       timeout=20.0, max_retries=0)
-                return client, (self.cfg.judge_model or "q7bc")
-            return None, None
+            from ..endpoints import model_client
+            return model_client(self.cfg, "judge")
         except Exception:
             return None, None

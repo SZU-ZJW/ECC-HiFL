@@ -1,107 +1,115 @@
 # ECC-HiFL
 
-ECC-HiFL is an experimental fault-localization framework for SWE-bench style tasks. It combines the staged HiLoRM localization pipeline with an evidence-aware candidate selector that can run offline or with reward-model and LLM endpoints.
+Core implementation of **Evidence-Conditioned Candidate Selection for Reliable Repository-Level Fault Localization**. This repository contains the ECC method described in Section IV of the paper: candidate parsing, aligned evidence cards, rule selection, and evidence-conditioned LLM judging at file, function, and line level. The Python package retains the name `ecr_hifl`.
 
-The repository is organized for reproducible research: shared Agentless-derived localization code is kept in one core tree, stage-specific behavior is isolated under `stages/`, and ECR-HiFL selection logic is packaged under `ecr_hifl/`.
+ECC consumes a fixed candidate pool produced by a host localizer. It preserves candidate order, selects one candidate, and returns its localization fields. The host controls candidate generation and propagation between localization stages.
 
-## Repository Layout
+## Method
 
 ```text
-.
-├── core/                 # Shared Agentless localization and repair utilities
-├── stages/               # Stage-specific localization overrides and batch scripts
-├── ecr_hifl/             # Evidence builders, selectors, experiments, and tests
-├── configs/              # ECR-HiFL experiment configs
-├── eval/                 # Localization evaluation scripts
-├── swebench_eval/        # Copied SWE-bench harness utilities
-├── config.yaml           # Runtime endpoint template
-├── model.yaml            # Example model endpoint registry
-├── run.sh                # Stage pipeline entry point
-└── run_ecr.sh            # ECR-HiFL entry point
+External issue text + repository structure + fixed candidate pool
+                              |
+                     aligned evidence cards
+                              |
+                   Rule selector / LLM Judge
+                              |
+                    selected localization
 ```
 
-The stage pipeline includes:
+| Signal | Implementation | Default weight |
+| --- | --- | ---: |
+| Consistency | Average pool frequency of distinct files or file–element pairs | 0.30 |
+| Semantic relevance | Issue–candidate TF-IDF cosine similarity, at most 20,000 features | 0.20 |
+| Graph | Mean file-import degree, min–max normalized within each issue | 0.15 |
+| Summary | Structural or model-generated code summary; normalized issue–summary identifier overlap | 0.15 |
+| Verification | Optional model-based modification plausibility | 0.10 |
 
-- `step1_file`: suspicious file localization
-- `step2_irrelevant`: irrelevant-folder filtering
-- `step3_retrieve`: embedding retrieval and merge
-- `step5_element`: class/function-level localization
-- `step6_line`: fine-grained edit-line localization
+Rule selection renormalizes weights over active signals and selects the highest-scoring candidate. Ties select the first presented candidate. Missing Graph/Summary scores are zero. Unusable semantic inputs return 0.5. Disabled or unavailable Verification is omitted; a failed Verification call returns 0.5. Failed online summaries use structural summaries. Unavailable, invalid, or out-of-range Judge responses fall back to Rule.
+
+The Judge receives the issue, candidate locations, consistency, similarity, graph scores, and up to 200 summary characters. Summary and Verification calls use temperature zero and output limits of 256 and 200 tokens, respectively. No selector training is required.
+
+## Layout
+
+```text
+configs/ecc.yaml          Main-method configuration
+run_ecr.sh                Selection, evaluation, and offline checks
+ecr_hifl/
+  candidates.py           Parse native HiFL candidate-pool formats
+  coreutils.py            Required Agentless-derived parsing helpers
+  config.py               ECC settings
+  endpoints.py            Optional OpenAI-compatible clients
+  pipeline.py             Candidate-to-selection pipeline
+  io_utils.py             External input and result IO
+  evidence/               Consistency, semantic, graph, summary, verification
+  selector/               Rule and evidence-conditioned LLM Judge
+  eval/                   Localization metrics
+  tests/                  Offline checks with temporary synthetic inputs
+```
 
 ## Installation
 
-Use Python 3.11 if possible.
+Use Python 3.11 or newer:
 
 ```bash
 python -m venv .venv
 source .venv/bin/activate
-pip install -U pip
 pip install -r requirements.txt
-```
-
-The SWE-bench resolved-rate harness may require a separate environment with Docker access, depending on your setup.
-
-## Configuration
-
-`config.yaml` is a safe public template. Replace its placeholder endpoints before running live model-backed experiments, or point to another file:
-
-```bash
-export HILORM_CONFIG=/path/to/private-config.yaml
-export HILORM_PYTHON=/path/to/python
-```
-
-ECR-HiFL experiment configs live in `configs/ecr_*.yaml`. Their paths are placeholders under `data/`; replace them with your local candidate pools, gold files, repository-structure cache, and optional checked-out SWE-bench repositories.
-
-Do not commit real API keys, private endpoints, model paths, candidate caches, or large result files.
-
-## Common Commands
-
-Inspect the stage runtime environment:
-
-```bash
-./run.sh step1_file env
-```
-
-Run a stage CLI help check:
-
-```bash
-./run.sh step1_file localize --help
-./run.sh step3_retrieve batch
-```
-
-Run ECR-HiFL experiments:
-
-```bash
-./run_ecr.sh baseline --config configs/ecr_lite.yaml --level file
-./run_ecr.sh select --config configs/ecr_lite.yaml --level file --selector rule --eval
-./run_ecr.sh ablation --config configs/ecr_ablation.yaml --limit 50
-```
-
-Run the offline smoke entry point:
-
-```bash
 ./run_ecr.sh smoke
 ```
 
-The smoke test expects the configured local data files to exist. If you have not prepared candidate pools and gold files, use CLI help/import checks first.
+The smoke checks create small synthetic inputs in an operating-system temporary directory and remove them afterward. They require no datasets, model endpoints, GPU, or Docker. Set `ECR_PYTHON=/path/to/python` to choose another interpreter.
 
-## Data Expectations
+## External inputs
 
-The code expects SWE-bench style JSONL inputs:
+**No datasets, candidate pools, repository snapshots, gold annotations, checkpoints, cached evidence, or experiment results are included.** Supply your own inputs outside the repository. The code does not download benchmark data automatically.
 
-- Candidate pools: `loc_outputs.jsonl` from file, function, or line localization stages.
-- Gold files: file-level modified files, element-level annotations, and line-level annotations.
-- Repository structures: precomputed JSON files consumed by `core/get_repo_structure/` and evidence builders.
-- Optional repositories: checked-out SWE-bench repositories for history and repair evidence.
+Each candidate-pool JSONL record has an `instance_id` and the native candidate fields:
 
-Large data should stay outside Git or under ignored local directories such as `data/`, `ecr_hifl/cache/`, and `ecr_hifl/results/`.
+| Level | Candidate field | Selected output |
+| --- | --- | --- |
+| `file` | `file_traj.all_responses`: list of file-list responses | `found_files` |
+| `function` | `related_loc_traj[].all_responses`: file and `function:` / `class:` / `variable:` locations | `found_related_locs` |
+| `line` | `found_edit_locs`: list of file-to-location mappings, or raw responses under `edit_loc_traj` | `found_edit_locs` |
 
-## Development Notes
+Issue text can be supplied as `problem_statement` in each pool record or through `--issues`, pointing to a JSONL file with `instance_id` and `problem_statement`. External issue text takes precedence.
 
-The `agentless` package is assembled through `PYTHONPATH`: `run.sh` places the selected `stages/<stage>` directory before `core/`. Use the runner instead of invoking stage files directly.
+Repository structures are read from `<structure-directory>/<instance_id>.json`. Each document contains `repo`, `base_commit`, and `structure`. The structure is a nested directory mapping whose file leaves contain `text` (source lines), `classes`, and `functions`. Symbols use `name`, `start_line`, and `end_line`; classes can contain `methods`. The host should provide the structure for the candidate pool's base commit. Missing structures produce zero Graph/Summary evidence. The bundled parser targets Python HiFL pool formats; other hosts or languages require an adapter to this representation.
 
-Keep shared logic in `core/` or `ecr_hifl/`. Keep stage-only changes under the corresponding `stages/<stage>/` directory. Tests should be named `test_*.py` and should avoid external model servers unless they explicitly cover live integrations.
+## Selection
+
+All paths below refer to files you prepare externally:
+
+```bash
+./run_ecr.sh select \
+  --config configs/ecc.yaml \
+  --level file \
+  --selector rule \
+  --pool /path/to/external/file-pool.jsonl \
+  --issues /path/to/external/issues.jsonl \
+  --project_file_loc /path/to/external/repo-structures \
+  --sample 30 \
+  --output_dir /path/to/external/results
+```
+
+Use `--level function` or `--level line` with the corresponding pool. `--sample N` uses the first N candidates without reordering them. Configuration paths are resolved relative to the current working directory. `--evidence graph,summary,verification` controls optional evidence groups; consistency and semantic relevance are always constructed together.
+
+The result is written to `<output_dir>/<level>_<selector>/loc_outputs.jsonl`. Native localization fields are accompanied by `ecr` metadata: `chosen_index` is zero-based, `candidate_id` and evidence-card IDs are one-based, and cards remain aligned with the input pool. Metadata also records scores and any Judge fallback.
+
+For online evidence or judging, copy `configs/ecc.yaml` to a private configuration outside the repository. Set `endpoints.generation.base_url` / `model` for summaries and Verification, and `endpoints.judge.base_url` / `model` for the Judge. If the Judge endpoint is unset, it uses the generation endpoint. API keys are read from the environment variable named by `api_key_env`, defaulting to `OPENAI_API_KEY`.
+
+Enable `use_summary_server`, `use_verification_server`, or `use_llm_judge` as needed. Verification also requires `evidence.verification: true`. Run with `--selector llm` for judging. Model calls have a 20-second timeout and no automatic retries.
+
+## Optional localization evaluation
+
+```bash
+./run_ecr.sh eval \
+  --level file \
+  --pred /path/to/external/results/file_rule/loc_outputs.jsonl \
+  --gold /path/to/external/modified-files.jsonl
+```
+
+Alternatively, add `--eval --gold /path/to/external/gold.jsonl` to selection. Gold annotations are read only for evaluation and never passed to selectors. File gold records contain `instance_id` and `modified_files`; function/line annotations use the upstream `result.code_elements` format. The evaluator retains the upstream matching conventions and aggregates over overlapping prediction/gold IDs, reporting the evaluated count. This reduced repository does not reproduce the paper's complete experiment campaign.
 
 ## Acknowledgements
 
-This repository builds on Agentless-style localization and the SWE-bench evaluation ecosystem. The copied `swebench_eval/` directory is included for local evaluation convenience.
+Candidate parsing and repository-structure helpers derive from [Agentless](https://github.com/OpenAutoCoder/Agentless) and the HiFL/HiLoRM pipeline. The implementation here focuses on the ECC selection module.
