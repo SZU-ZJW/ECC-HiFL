@@ -59,6 +59,21 @@ pip install -r requirements.txt
 
 The smoke checks create small synthetic inputs in an operating-system temporary directory and remove them afterward. They require no datasets, model endpoints, GPU, or Docker. Set `ECR_PYTHON=/path/to/python` to choose another interpreter.
 
+## API requirements
+
+**The default Rule configuration runs offline and does not require an API key or a model endpoint.**
+
+| Mode | Model API required? | Inputs |
+| --- | --- | --- |
+| `./run_ecr.sh smoke` | No | Temporary synthetic inputs are generated automatically |
+| Rule selection with the default configuration | No | External candidate pool, issue text, and repository structure |
+| Localization evaluation | No | External predictions and gold annotations |
+| Online summaries, Verification, or LLM Judge | Yes | A configured OpenAI-compatible endpoint, which can be a locally hosted model service |
+
+All online switches in `configs/ecc.yaml` are disabled by default. To use LLM Judge, configure an endpoint and set `use_llm_judge: true` in addition to passing `--selector llm`. If judging is disabled or unavailable, selection falls back to Rule and records the fallback in `ecr.meta`.
+
+Candidate generation is performed by the external host localizer and may require its own model service; it is separate from running ECC over an existing pool.
+
 ## External inputs
 
 **No datasets, candidate pools, repository snapshots, gold annotations, checkpoints, cached evidence, or experiment results are included.** Supply your own inputs outside the repository. The code does not download benchmark data automatically.
